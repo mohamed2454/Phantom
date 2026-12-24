@@ -1,4 +1,4 @@
-<<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="UTF-8">
@@ -17,18 +17,11 @@
   nav{margin:10px 0}nav button{flex:1;padding:8px 6px;font-size:13px}
   section>*{margin-bottom:12px}
   .face-screen{height:195px;background:#000;border-radius:24px;display:grid;place-items:center;border:2px solid var(--line);overflow:hidden}
-  #faceRig{display:grid;justify-items:center;gap:14px;transition:transform .6s}
-  .eyes{display:flex;gap:28px;align-items:center;height:70px}
-  .eyes i{width:50px;height:64px;border-radius:16px;background:#ffffff;box-shadow:0 0 18px rgba(255,255,255,.35);transition:.25s;animation:blink 4.5s infinite}
-  @keyframes blink{0%,92%,100%{transform:scaleY(1)}95%{transform:scaleY(.04)}}
-  .mouth{width:14px;height:14px;border-radius:50%;border:3.5px solid #ffffff;opacity:0;transform:scale(.2);transition:.12s}
-  .happy .eyes i{height:28px;background:transparent;box-shadow:none;border-top:7px solid #ffffff;border-radius:50% 50% 0 0;margin-top:16px;animation:none}
-  .sad .eyes i{height:44px;border-radius:14px}
-  .sad .eyes i:first-child{transform:rotate(-14deg);clip-path:polygon(0 28%,100% 0%,100% 100%,0% 100%)}
-  .sad .eyes i:last-child{transform:rotate(14deg);clip-path:polygon(0 0%,100% 28%,100% 100%,0% 100%)}
-  .sleep .eyes i{height:8px;border-radius:4px;animation:none;opacity:.85}
-  .speaking .mouth{opacity:1;transform:scale(1);animation:talk .16s infinite alternate}
-  @keyframes talk{0%{transform:scale(.7,.6)}100%{transform:scale(1.2,1.3)}}
+  #faceRig{display:flex;align-items:center;justify-content:center;transition:transform .85s ease-out}
+  .eyes{display:flex;gap:30px;align-items:center}
+  .eyes i{width:48px;height:66px;border-radius:14px;background:#ffffff;transition:transform .12s ease,opacity .2s ease}
+  .eyes.blink i{transform:scaleY(0.06)}
+  .eyes.closed i{transform:scaleY(0.42) translateY(8px);opacity:0.85}
   .stats{color:var(--muted);font-size:13px;justify-content:space-between;background:var(--panel);padding:10px 14px;border-radius:12px;border:1px solid var(--line)}
   #chatBox{height:210px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:10px}
   .msg{padding:8px 12px;border-radius:12px;max-width:85%;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px}
@@ -62,11 +55,11 @@
 
 <section id="tab-main">
   <div class="face-screen" id="phantomFace">
-    <div id="faceRig"><div class="eyes"><i></i><i></i></div><div class="mouth"></div></div>
+    <div id="faceRig"><div class="eyes" id="eyesBox"><i></i><i></i></div></div>
   </div>
   <div class="row stats">
     <span>المكان: <b id="statPlace" style="color:var(--glow)">البيت</b></span>
-    <span>المزاج: <b id="statMood" style="color:var(--glow)">طبيعي</b></span>
+    <span>العين: <b id="statMood" style="color:var(--glow)">مفتوحة</b></span>
     <span id="statMemCount"></span>
   </div>
   <div id="chatBox" aria-live="polite"></div>
@@ -80,11 +73,9 @@
     <button onclick="setPlace('المكتب',this)">💻 المكتب</button>
     <button onclick="setPlace('ضيوف',this)">👥 ضيوف</button>
   </div>
-  <div class="row" id="moodBtns">
-    <button class="active" onclick="setManualMood('طبيعي','normal',this)">طبيعي</button>
-    <button onclick="setManualMood('فرحان','happy',this)">فرحان</button>
-    <button onclick="setManualMood('زعلان','sad',this)">زعلان</button>
-    <button onclick="setManualMood('نايم','sleep',this)">نايم</button>
+  <div class="row" id="eyeBtns">
+    <button class="active" onclick="toggleEyes(false,this)">👀 عيون مفتوحة</button>
+    <button onclick="toggleEyes(true,this)">😌 غمض عينه</button>
   </div>
   <div class="row" id="lenBtns">
     <button onclick="setLength('مختصر جداً',this)">رد مختصر</button>
@@ -100,7 +91,7 @@
   <label>اسمك إنت (المستخدم)
     <input id="userNameInput" placeholder="مثال: محمد" oninput="savePersona()">
   </label>
-  <label>شخصيته وأسلوب كلامه (اكتب أي شخصية تحبها)
+  <label>شخصيته وأسلوب كلامه
     <textarea id="personaText" rows="5" oninput="savePersona()"></textarea>
   </label>
   <div class="row">
@@ -149,9 +140,6 @@
 const sub = "phantom-os.mmar12114856";
 const WORKER_URL = "wss://" + sub + ".workers.dev";
 const HTTP_URL = "https://" + sub + ".workers.dev";
-
-
-
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const isOpen = () => ws && ws.readyState === WebSocket.OPEN;
@@ -163,7 +151,7 @@ const PRESETS = {
 };
 
 let ws = null, isConnected = false, connecting = null, cancelConnect = null;
-let currentPlace = "البيت", faceExpression = "normal", currentLength = "متوازن وطبيعي";
+let currentPlace = "البيت", eyesClosed = false, currentLength = "متوازن وطبيعي";
 let captureCtx = null, playbackCtx = null, gainNode = null, micStream = null, processor = null;
 let nextPlayTime = 0, activeSources = new Array(), camStream = null, camInterval = null;
 let memories = JSON.parse(localStorage.getItem("phantom_memories") || "[]");
@@ -203,20 +191,35 @@ function setPreset(type) {
 }
 
 setInterval(() => {
-  $("faceRig").style.transform = faceExpression === "sleep" ? "none"
-    : `translate(${(Math.random() - .5) * 26}px, ${(Math.random() - .5) * 14}px)`;
-}, 2000);
+  if (eyesClosed) {
+    $("faceRig").style.transform = "translate(0px, 0px)";
+    return;
+  }
+  const lookCenter = Math.random() < 0.4;
+  const x = lookCenter ? 0 : Math.round((Math.random() - 0.5) * 32);
+  const y = lookCenter ? 0 : Math.round((Math.random() - 0.5) * 16);
+  $("faceRig").style.transform = `translate(${x}px, ${y}px)`;
+}, 2400);
 
-function updateFace(speaking = false) {
-  $("phantomFace").className = `face-screen ${faceExpression}${speaking ? " speaking" : ""}`;
+(function randomBlink() {
+  const nextBlink = 2500 + Math.random() * 3500;
+  setTimeout(() => {
+    const box = $("eyesBox");
+    if (box && !eyesClosed) {
+      box.classList.add("blink");
+      setTimeout(() => box.classList.remove("blink"), 130);
+    }
+    randomBlink();
+  }, nextBlink);
+})();
+
+function toggleEyes(close, btn) {
+  eyesClosed = close;
+  $("eyesBox").classList.toggle("closed", close);
+  $("statMood").textContent = close ? "مغمضة" : "مفتوحة";
+  if (btn) pick("eyeBtns", btn);
 }
 
-function applyAiEmotion(emotion) {
-  const labels = { normal: "طبيعي", happy: "فرحان", sad: "زعلان" };
-  faceExpression = labels[emotion] ? emotion : "normal";
-  $("statMood").textContent = labels[faceExpression];
-  updateFace(activeSources.length > 0);
-}
 function renderMemories() {
   $("statMemCount").textContent = `${memories.length} ذكريات`;
   $("memList").innerHTML = memories.length ? memories.map((m, i) =>
@@ -348,7 +351,6 @@ function pick(group, btn) {
   btn.classList.add("active");
 }
 function setPlace(p, btn) { currentPlace = $("statPlace").textContent = p; pick("placeBtns", btn); sendContextUpdate(); }
-function setManualMood(label, exp, btn) { faceExpression = exp; $("statMood").textContent = label; pick("moodBtns", btn); updateFace(activeSources.length > 0); }
 function setLength(l, btn) { currentLength = l; pick("lenBtns", btn); sendContextUpdate(); }
 function sendContextUpdate() { sendTurn([{ text: `[تحديث: المكان "${currentPlace}"، وطول الرد "${currentLength}"]` }], false); }
 
@@ -370,20 +372,22 @@ function startLive(withMic = true) {
       gainNode.connect(playbackCtx.destination);
       nextPlayTime = playbackCtx.currentTime;
 
-      const fullPersona = `اسمك "${$("botNameInput").value}" وبتكلم "${$("userNameInput").value}". ${$("personaText").value}`;
       const query = new URLSearchParams({
         place: currentPlace,
-        voice: $("voiceSelect").value,
-        memories: memories.slice(-15).join(" | "),
-        persona: fullPersona
+        voice: $("voiceSelect").value
       });
-      ws = new WebSocket(`${WORKER_URL.replace(/\/$/, "")}/?${query}`);
+      ws = new WebSocket(`${WORKER_URL}/?${query}`);
 
       ws.onopen = async () => {
         isConnected = true;
         $("micBtn").textContent = "⏹ إيقاف المحادثة الحية";
         $("micBtn").classList.add("live");
         updateStatus("متصل (Live)", "مباشر");
+
+        const fullPersona = `اسمك "${$("botNameInput").value}" وبتكلم "${$("userNameInput").value}". ${$("personaText").value}`;
+        const memText = memories.slice(-15).join(" | ");
+        sendTurn([{ text: `[إعدادات الجلسة: ${fullPersona} | سجل الذكريات: ${memText}]` }], false);
+
         try {
           if (withMic) await startMicCapture();
           cancelConnect = connecting = null;
@@ -412,8 +416,7 @@ async function handleMessage(event) {
   const calls = (data.toolCall && data.toolCall.functionCalls) || new Array();
   for (const call of calls) {
     let result = "ok";
-    if (call.name === "set_emotion") applyAiEmotion(call.args && call.args.emotion);
-    else if (call.name === "save_memory") { addMemoryFact(call.args && call.args.fact); result = "saved"; }
+    if (call.name === "save_memory") { addMemoryFact(call.args && call.args.fact); result = "saved"; }
     else if (call.name === "generate_image") {
       generateAiImage(call.args && call.args.prompt);
       result = "generating image";
@@ -429,6 +432,7 @@ async function handleMessage(event) {
     if (part.text) addMsg(part.text, "bot");
   }
 }
+
 async function generateAiImage(prompt) {
   addMsg(`🎨 برسم لك: ${prompt}...`, "bot");
   try {
@@ -501,17 +505,14 @@ function playPcmChunk(b64) {
   src.start(nextPlayTime);
   nextPlayTime += buf.duration;
   activeSources.push(src);
-  updateFace(true);
   src.onended = () => {
     activeSources = activeSources.filter(s => s !== src);
-    if (!activeSources.length) updateFace(false);
   };
 }
 
 function stopAudioPlayback() {
   activeSources.forEach(s => { try { s.stop(); } catch (_) {} });
   activeSources = new Array();
-  updateFace(false);
   if (playbackCtx) nextPlayTime = playbackCtx.currentTime;
 }
 
