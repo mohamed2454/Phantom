@@ -65,7 +65,7 @@
   <div id="chatBox" aria-live="polite"></div>
   <button id="micBtn" onclick="toggleLive()">🎙 اضغط وتكلم مع فانتوم</button>
   <div class="row">
-    <input id="textInput" class="grow" placeholder="اكتب رسالة..." onkeydown="if(event.key==='Enter')sendText()">
+    <input id="textInput" class="grow" placeholder="اكتب رسالة أو الصق صورة Ctrl+V..." onkeydown="if(event.key==='Enter')sendText()">
     <button onclick="sendText()">ابعت</button>
   </div>
   <div class="row" id="placeBtns">
@@ -75,7 +75,7 @@
   </div>
   <div class="row" id="eyeBtns">
     <button class="active" onclick="toggleEyes(false,this)">👀 عيون مفتوحة</button>
-    <button onclick="toggleEyes(true,this)">😌 غمض عينه</button>
+    <button onclick="toggleEyes(true,this)">😌 نص عين</button>
   </div>
   <div class="row" id="lenBtns">
     <button onclick="setLength('مختصر جداً',this)">رد مختصر</button>
@@ -135,6 +135,7 @@
   <label>حساسية المايك: <span id="micSensVal">عادي</span>
     <input type="range" id="micSensRange" min="0" max="40" value="15" oninput="updateSensLabel(this.value);saveSettings()">
   </label>
+  <button class="del-btn" style="width:100%" onclick="clearChatHistory()">🗑️ مسح سجل المحادثة</button>
 </section>
 <script>
 const sub = "phantom-os.mmar12114856";
@@ -159,6 +160,7 @@ let memories = JSON.parse(localStorage.getItem("phantom_memories") || "[]");
 loadPersona();
 renderMemories();
 loadSettings();
+restoreChat();
 
 function switchTab(tab, btn) {
   document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
@@ -205,7 +207,7 @@ setInterval(() => {
   const nextBlink = 2500 + Math.random() * 3500;
   setTimeout(() => {
     const box = $("eyesBox");
-    if (box && !eyesClosed) {
+    if (box) {
       box.classList.add("blink");
       setTimeout(() => box.classList.remove("blink"), 130);
     }
@@ -216,7 +218,7 @@ setInterval(() => {
 function toggleEyes(close, btn) {
   eyesClosed = close;
   $("eyesBox").classList.toggle("closed", close);
-  $("statMood").textContent = close ? "مغمضة" : "مفتوحة";
+  $("statMood").textContent = close ? "نص عين" : "مفتوحة";
   if (btn) pick("eyeBtns", btn);
 }
 
@@ -314,24 +316,42 @@ async function captureAndSendFrame() {
   sendTurn([{ text: "بص في الكاميرا دلوقتي وقولي شايف إيه!" }]);
 }
 
+function processImageDataUrl(url, mime) {
+  $("previewImg").src = url;
+  $("previewImg").style.display = "block";
+  $("camVideo").style.display = $("camPlaceholder").style.display = "none";
+  ensureLive().then(ok => {
+    if (!ok) return;
+    addMsg("🖼️ بعتلك صورة عشان تشوفها!", "user", url);
+    sendTurn([
+      { inlineData: { mimeType: mime, data: url.split(",")[1] } },
+      { text: "إيه رأيك في الصورة دي؟ علق عليها بالمصري!" }
+    ]);
+  });
+}
+
 function handleImageUpload(event) {
   const file = event.target.files[0];
   if (!file) return;
   event.target.value = "";
   const reader = new FileReader();
-  reader.onload = async () => {
-    const url = reader.result;
-    $("previewImg").src = url;
-    $("previewImg").style.display = "block";
-    $("camVideo").style.display = $("camPlaceholder").style.display = "none";
-    if (!(await ensureLive())) return;
-    addMsg("🖼️ رفعتلك صورة عشان تشوفها!", "user");
-    sendTurn([{ inlineData: { mimeType: file.type || "image/jpeg", data: url.split(",")[1] } },
-              { text: "إيه رأيك في الصورة دي؟ علق عليها بالمصري!" }]);
-  };
+  reader.onload = () => processImageDataUrl(reader.result, file.type || "image/jpeg");
   reader.readAsDataURL(file);
 }
-function addMsg(text, sender, imgDataUrl = null) {
+
+document.addEventListener("paste", (event) => {
+  const items = (event.clipboardData || event.originalEvent.clipboardData).items;
+  for (const item of items) {
+    if (item.type.indexOf("image") === 0) {
+      const file = item.getAsFile();
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => processImageDataUrl(reader.result, file.type || "image/png");
+      reader.readAsDataURL(file);
+    }
+  }
+});
+function renderBubble(text, sender, imgDataUrl = null) {
   const div = document.createElement("div");
   div.className = `msg ${sender}`;
   div.textContent = text;
@@ -342,6 +362,24 @@ function addMsg(text, sender, imgDataUrl = null) {
   }
   $("chatBox").appendChild(div);
   $("chatBox").scrollTop = $("chatBox").scrollHeight;
+}
+
+function addMsg(text, sender, imgDataUrl = null) {
+  renderBubble(text, sender, imgDataUrl);
+  const history = JSON.parse(localStorage.getItem("phantom_chat_history") || "[]");
+  history.push({ text, sender });
+  if (history.length > 50) history.shift();
+  localStorage.setItem("phantom_chat_history", JSON.stringify(history));
+}
+
+function restoreChat() {
+  const history = JSON.parse(localStorage.getItem("phantom_chat_history") || "[]");
+  history.forEach(m => renderBubble(m.text, m.sender));
+}
+
+function clearChatHistory() {
+  localStorage.removeItem("phantom_chat_history");
+  $("chatBox").innerHTML = "";
 }
 
 function updateStatus(s, b) { $("connState").textContent = s; $("liveBadge").textContent = b; }
@@ -429,7 +467,7 @@ async function handleMessage(event) {
   const parts = (data.serverContent && data.serverContent.modelTurn && data.serverContent.modelTurn.parts) || new Array();
   for (const part of parts) {
     if (part.inlineData && part.inlineData.mimeType && part.inlineData.mimeType.startsWith("audio/pcm")) playPcmChunk(part.inlineData.data);
-    if (part.text) addMsg(part.text, "bot");
+    if (part.text && !part.thought) addMsg(part.text, "bot");
   }
 }
 
